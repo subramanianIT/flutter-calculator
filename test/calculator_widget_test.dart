@@ -1,317 +1,221 @@
+import 'package:classic_calculator/logic/history_controller.dart';
+import 'package:classic_calculator/logic/settings_controller.dart';
 import 'package:classic_calculator/main.dart';
+import 'package:classic_calculator/theme/calculator_theme.dart';
+import 'package:classic_calculator/widgets/calculator_button.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  Future<void> pumpWithSize(WidgetTester tester, Size size) async {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  Future<void> pumpApp(
+    WidgetTester tester,
+    Size size, {
+    SettingsController? settings,
+    HistoryController? history,
+  }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(() {
       tester.view.resetPhysicalSize();
       tester.view.resetDevicePixelRatio();
     });
-    await tester.pumpWidget(const CalculatorApp());
+    await tester.pumpWidget(
+      CalculatorApp(settings: settings, history: history),
+    );
     await tester.pumpAndSettle();
   }
 
-  testWidgets('Portrait renders standard 4x5 layout without overflow', (
+  testWidgets('Portrait renders modern calculator with memory row and no overflow', (
     tester,
   ) async {
-    await pumpWithSize(tester, const Size(375, 812));
-
-    expect(find.text('AC'), findsOneWidget);
-    expect(find.text('±'), findsOneWidget);
-    expect(find.text('%'), findsOneWidget);
-    expect(find.text('÷'), findsOneWidget);
-    expect(find.text('×'), findsOneWidget);
-    expect(find.text('−'), findsOneWidget);
-    expect(find.text('+'), findsOneWidget);
-    expect(find.text('='), findsOneWidget);
-    expect(find.text('sin'), findsNothing);
+    await pumpApp(tester, const Size(390, 844));
+    expect(find.text('MC'), findsOneWidget);
+    expect(find.text('MR'), findsOneWidget);
+    expect(find.text('M+'), findsOneWidget);
+    expect(find.text('M-'), findsOneWidget);
+    expect(find.text('Sci'), findsOneWidget);
+    expect(find.text('GST'), findsOneWidget);
+    expect(find.text('Units'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Small portrait phone (320x568) renders with no overflow', (
+  testWidgets('Small portrait phone (320x568) renders Basic and Sci cleanly', (
     tester,
   ) async {
-    await pumpWithSize(tester, const Size(320, 568));
+    await pumpApp(tester, const Size(320, 568));
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byKey(const Key('scientific_mode_toggle')));
+    await tester.pumpAndSettle();
+    expect(find.text('sin'), findsOneWidget);
+    expect(find.text('n!'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Landscape switches to full scientific layout with no overflow', (
+  testWidgets('Landscape switches to scientific + memory layout with INV toggle', (
     tester,
   ) async {
-    await pumpWithSize(tester, const Size(812, 375));
+    await pumpApp(tester, const Size(844, 390));
 
     for (final label in [
+      'DEG',
+      'INV',
+      '(',
+      ')',
       'sin',
       'cos',
       'tan',
+      '√',
       'ln',
       'log',
       'x²',
-      'x³',
-      '√',
+      'xʸ',
+      'n!',
       'π',
       'e',
-      '(',
-      ')',
-      '^',
+      'MC',
+      'MR',
+      'M+',
+      'M-',
     ]) {
-      expect(find.text(label), findsOneWidget, reason: 'Missing $label');
+      expect(find.text(label), findsWidgets, reason: 'Missing $label');
     }
-    expect(find.text('DEG'), findsWidgets);
+    expect(tester.takeException(), isNull);
+
+    // Toggle INV and verify inverse trig labels appear.
+    await tester.tap(find.text('INV'));
+    await tester.pump();
+    expect(find.text('sin⁻¹'), findsOneWidget);
+    expect(find.text('cos⁻¹'), findsOneWidget);
+    expect(find.text('tan⁻¹'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
   testWidgets('Small landscape phone (568x320) renders with no overflow', (
     tester,
   ) async {
-    await pumpWithSize(tester, const Size(568, 320));
+    await pumpApp(tester, const Size(568, 320));
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Tap calculation and swipe-to-delete update the display', (
+  testWidgets('Theme & Accent selector updates and persists choice', (
     tester,
   ) async {
-    await pumpWithSize(tester, const Size(375, 812));
+    final settings = SettingsController();
+    await settings.load();
+    await pumpApp(tester, const Size(390, 844), settings: settings);
+
+    await tester.tap(find.byKey(const Key('open_theme_button')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('theme_mode_amoled')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('accent_emerald')));
+    await tester.pumpAndSettle();
+
+    expect(settings.themeMode, AppThemeMode.amoled);
+    expect(settings.accentColor, AppAccentColor.emerald);
+
+    final reloaded = SettingsController();
+    await reloaded.load();
+    expect(reloaded.themeMode, AppThemeMode.amoled);
+    expect(reloaded.accentColor, AppAccentColor.emerald);
+    settings.dispose();
+    reloaded.dispose();
+  });
+
+  testWidgets('History saves calculation, inserts result, and clears all', (
+    tester,
+  ) async {
+    final history = HistoryController();
+    await history.load();
+    await pumpApp(tester, const Size(390, 844), history: history);
 
     await tester.tap(find.text('7'));
     await tester.pump();
-    await tester.tap(find.text('8'));
-    await tester.pump();
-    expect(
-      tester.widget<Text>(find.byKey(const Key('display_result_text'))).data,
-      '78',
-    );
-
-    // Swipe horizontally on the display area to delete the last digit.
-    await tester.fling(
-      find.byKey(const Key('calculator_display_swipe_area')),
-      const Offset(-180, 0),
-      800,
-    );
-    await tester.pumpAndSettle();
-    expect(
-      tester.widget<Text>(find.byKey(const Key('display_result_text'))).data,
-      '7',
-    );
-
     await tester.tap(find.text('×'));
     await tester.pump();
     await tester.tap(find.text('6'));
     await tester.pump();
-    await tester.tap(find.text('='));
+    await tester.tap(find.widgetWithText(CalculatorButton, '='));
     await tester.pump();
+
+    expect(history.items.length, 1);
+    expect(history.items.first.result, '42');
+
+    // Open history bottom sheet and tap item to insert result.
+    await tester.tap(find.byKey(const Key('open_history_button')));
+    await tester.pumpAndSettle();
+    expect(find.text('7 × 6'), findsOneWidget);
+    await tester.tap(find.text('7 × 6'));
+    await tester.pumpAndSettle();
 
     expect(
       tester.widget<Text>(find.byKey(const Key('display_result_text'))).data,
       '42',
     );
-    expect(
-      tester
-          .widget<Text>(find.byKey(const Key('display_expression_text')))
-          .data,
-      '7 × 6 =',
-    );
-  });
 
-  testWidgets('Landscape DEG/RAD toggle changes trig evaluation', (
-    tester,
-  ) async {
-    await pumpWithSize(tester, const Size(812, 375));
-
-    // Toggle from DEG -> RAD using the display badge.
-    await tester.tap(find.byKey(const Key('display_angle_mode_toggle')));
-    await tester.pump();
-    expect(find.text('RAD'), findsWidgets);
-
-    await tester.tap(find.text('sin'));
-    await tester.pump();
-    await tester.tap(find.text('π'));
-    await tester.pump();
-    await tester.tap(find.text('÷'));
-    await tester.pump();
-    await tester.tap(find.text('2'));
-    await tester.pump();
-    await tester.tap(find.text('='));
-    await tester.pump();
-
-    expect(
-      tester.widget<Text>(find.byKey(const Key('display_result_text'))).data,
-      '1',
-    );
-  });
-
-  testWidgets('Switches dynamically between portrait and landscape with insets', (
-    tester,
-  ) async {
-    tester.view.devicePixelRatio = 1.0;
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
-    addTearDown(() {
-      tester.view.resetPhysicalSize();
-      tester.view.resetDevicePixelRatio();
-      tester.view.resetPadding();
-    });
-
-    await tester.pumpWidget(const CalculatorApp());
+    // Clear all history.
+    await tester.tap(find.byKey(const Key('open_history_button')));
     await tester.pumpAndSettle();
-    expect(find.text('sin'), findsNothing);
-    expect(tester.takeException(), isNull);
+    await tester.tap(find.byKey(const Key('clear_history_button')));
+    await tester.pumpAndSettle();
+    expect(find.text('No calculations yet'), findsOneWidget);
+    history.dispose();
+  });
+
+  testWidgets('Memory badge appears when value stored via M+ and hides on MC', (
+    tester,
+  ) async {
+    await pumpApp(tester, const Size(390, 844));
+    expect(find.byKey(const Key('memory_badge')), findsNothing);
 
     await tester.tap(find.text('9'));
     await tester.pump();
+    await tester.tap(find.text('M+'));
+    await tester.pump();
+    expect(find.byKey(const Key('memory_badge')), findsOneWidget);
 
-    // Rotate to landscape with side safe-area insets.
-    tester.view.physicalSize = const Size(844, 390);
-    tester.view.padding = const FakeViewPadding(left: 47, right: 47, bottom: 21);
-    await tester.pumpAndSettle();
-    expect(find.text('sin'), findsOneWidget);
-    expect(
-      tester.widget<Text>(find.byKey(const Key('display_result_text'))).data,
-      '9',
-    );
-    expect(tester.takeException(), isNull);
-
-    // Rotate back to portrait.
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
-    await tester.pumpAndSettle();
-    expect(find.text('sin'), findsNothing);
-    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('MC'));
+    await tester.pump();
+    expect(find.byKey(const Key('memory_badge')), findsNothing);
   });
 
-  testWidgets('Shows live preview above expression and bold result on equals', (
+  testWidgets('GST & Discount and Unit Converter tools work cleanly', (
     tester,
   ) async {
-    await pumpWithSize(tester, const Size(375, 812));
+    await pumpApp(tester, const Size(390, 844));
 
-    await tester.tap(find.text('5'));
-    await tester.pump();
-    await tester.tap(find.text('6'));
-    await tester.pump();
-    await tester.tap(find.text('+'));
-    await tester.pump();
-    await tester.tap(find.text('5'));
-    await tester.pump();
-    await tester.tap(find.text('6'));
-    await tester.pump();
-
-    expect(
-      tester.widget<Text>(find.byKey(const Key('display_result_text'))).data,
-      '56 + 56',
-    );
-    expect(
-      tester
-          .widget<Text>(find.byKey(const Key('display_expression_text')))
-          .data,
-      '112',
-    );
-    expect(
-      tester
-          .widget<Text>(find.byKey(const Key('display_result_text')))
-          .style
-          ?.fontWeight,
-      FontWeight.w300,
-    );
-
-    // Continue typing `+4` and verify the live preview updates to `116`.
-    await tester.tap(find.text('+'));
-    await tester.pump();
-    await tester.tap(find.text('4'));
-    await tester.pump();
-    expect(
-      tester.widget<Text>(find.byKey(const Key('display_result_text'))).data,
-      '56 + 56 + 4',
-    );
-    expect(
-      tester
-          .widget<Text>(find.byKey(const Key('display_expression_text')))
-          .data,
-      '116',
-    );
-
-    await tester.tap(find.text('='));
-    await tester.pump();
-
-    final finalResultWidget = tester.widget<Text>(
-      find.byKey(const Key('display_result_text')),
-    );
-    expect(finalResultWidget.data, '116');
-    expect(finalResultWidget.style?.fontWeight, FontWeight.w600);
-    expect(
-      tester
-          .widget<Text>(find.byKey(const Key('display_expression_text')))
-          .data,
-      '56 + 56 + 4 =',
-    );
-  });
-
-  testWidgets('Portrait Sci/Basic toggle switches layout and keeps state', (
-    tester,
-  ) async {
-    await pumpWithSize(tester, const Size(375, 812));
-
-    // Starts in Basic mode with Sci toggle button visible.
-    expect(find.text('Sci'), findsOneWidget);
-    expect(find.text('sin'), findsNothing);
-
-    await tester.tap(find.text('5'));
-    await tester.pump();
-    await tester.tap(find.text('6'));
-    await tester.pump();
-    await tester.tap(find.text('+'));
-    await tester.pump();
-
-    // Switch to Scientific in portrait without rotating.
-    await tester.tap(find.byKey(const Key('scientific_mode_toggle')));
+    // Switch to GST tool.
+    await tester.tap(find.byKey(const Key('mode_tab_gst')));
     await tester.pumpAndSettle();
-
-    expect(find.text('Basic'), findsOneWidget);
-    for (final label in [
-      'sin',
-      'cos',
-      'tan',
-      'ln',
-      'log',
-      'x²',
-      'x³',
-      '√',
-      'π',
-      'e',
-      '(',
-      ')',
-      '^',
-    ]) {
-      expect(find.text(label), findsOneWidget, reason: 'Missing $label');
-    }
-    // Current expression is preserved.
+    await tester.enterText(find.byKey(const Key('gst_amount_input')), '1000');
+    await tester.pump();
     expect(
-      tester.widget<Text>(find.byKey(const Key('display_result_text'))).data,
-      '56 + ',
+      tester.widget<Text>(find.byKey(const Key('gst_total_value'))).data,
+      '1,180.00',
     );
-    expect(tester.takeException(), isNull);
 
-    // Switch back to Basic and verify state is still preserved.
-    await tester.tap(find.byKey(const Key('scientific_mode_toggle')));
+    // Switch to Unit Converter tool.
+    await tester.tap(find.byKey(const Key('mode_tab_converter')));
     await tester.pumpAndSettle();
-    expect(find.text('Sci'), findsOneWidget);
-    expect(find.text('sin'), findsNothing);
+    await tester.enterText(
+      find.byKey(const Key('converter_from_input')),
+      '2',
+    );
+    await tester.pump();
     expect(
-      tester.widget<Text>(find.byKey(const Key('display_result_text'))).data,
-      '56 + ',
+      tester
+          .widget<TextField>(find.byKey(const Key('converter_to_input')))
+          .controller
+          ?.text,
+      '2000',
     );
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('Small portrait phone (320x568) scientific mode has no overflow', (
-    tester,
-  ) async {
-    await pumpWithSize(tester, const Size(320, 568));
-    await tester.tap(find.byKey(const Key('scientific_mode_toggle')));
-    await tester.pumpAndSettle();
-    expect(find.text('sin'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

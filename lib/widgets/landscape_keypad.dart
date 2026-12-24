@@ -5,13 +5,14 @@ import 'package:material_ui/material_ui.dart';
 import '../models/calculator_button_config.dart';
 import 'calculator_button.dart';
 
-/// Full scientific landscape layout with scientific keys on the left (3×5)
-/// and the standard keypad on the right (4×5).
+/// Landscape scientific layout pairing a 4×5 scientific & memory panel on the
+/// left with the 4×5 standard keypad on the right.
 class LandscapeKeypad extends StatelessWidget {
   const LandscapeKeypad({
     super.key,
     required this.clearLabel,
     required this.isDegrees,
+    required this.isInverse,
     required this.activeOperator,
     required this.availableWidth,
     required this.availableHeight,
@@ -20,6 +21,7 @@ class LandscapeKeypad extends StatelessWidget {
 
   final String clearLabel;
   final bool isDegrees;
+  final bool isInverse;
   final String? activeOperator;
   final double availableWidth;
   final double availableHeight;
@@ -27,13 +29,16 @@ class LandscapeKeypad extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final sciRows = CalculatorLayouts.scientificRows(isDegrees: isDegrees);
+    final sciRows = CalculatorLayouts.scientificRows(
+      isDegrees: isDegrees,
+      isInverse: isInverse,
+    );
     final stdRows = CalculatorLayouts.standardRows(clearLabel: clearLabel);
 
-    final hPadding = (availableWidth * 0.022).clamp(8.0, 20.0);
-    final vPadding = (availableHeight * 0.03).clamp(4.0, 12.0);
-    final gap = (availableHeight * 0.035).clamp(5.0, 10.0);
-    final sectionGap = (availableWidth * 0.02).clamp(10.0, 20.0);
+    final hPadding = (availableWidth * 0.018).clamp(10.0, 20.0);
+    final vPadding = (availableHeight * 0.025).clamp(4.0, 10.0);
+    final gap = (availableHeight * 0.030).clamp(5.0, 9.0);
+    final sectionGap = (availableWidth * 0.018).clamp(10.0, 18.0);
 
     final usableWidth = (availableWidth - hPadding * 2 - sectionGap).clamp(
       0.0,
@@ -44,16 +49,16 @@ class LandscapeKeypad extends StatelessWidget {
       double.infinity,
     );
     final buttonHeight = usableHeight / 5.0;
-    final approxButtonWidth = (usableWidth - gap * 5) / 7.0;
+    final approxButtonWidth = (usableWidth - gap * 6) / 8.0;
     final buttonMinSide = math.min(buttonHeight, approxButtonWidth);
 
     return Padding(
-      padding: EdgeInsets.fromLTRB(hPadding, vPadding, hPadding, vPadding),
+      padding: EdgeInsets.fromLTRB(hPadding, vPadding, hPadding, vPadding + 2),
       child: Row(
         children: [
-          // Left side: 3×5 scientific functions panel.
+          // Left side: 4×5 scientific & memory panel.
           Expanded(
-            flex: 3,
+            flex: 4,
             child: _buildPanel(
               rows: sciRows,
               gap: gap,
@@ -97,7 +102,6 @@ class LandscapeKeypad extends StatelessWidget {
                     child: CalculatorButton(
                       config: rows[r][c],
                       minSide: buttonMinSide,
-                      isPill: true,
                       alignLabelStart:
                           !isScientificPanel && rows[r][c].flex > 1,
                       isActiveOperator:

@@ -4,17 +4,14 @@ import 'package:material_ui/material_ui.dart';
 import '../models/calculator_button_config.dart';
 import '../theme/calculator_theme.dart';
 
-/// Classic tactile calculator key with haptic feedback and smooth press states.
-///
-/// Renders as a circle for single-column portrait keys and a stadium pill for
-/// wide keys (`0` in portrait or compact landscape scientific keys).
+/// Modern rounded squircle calculator button with press scale animation and
+/// subtle haptic feedback.
 class CalculatorButton extends StatefulWidget {
   const CalculatorButton({
     super.key,
     required this.config,
     required this.onPressed,
     this.isActiveOperator = false,
-    this.isPill = false,
     this.minSide = 56.0,
     this.fontSize,
     this.alignLabelStart = false,
@@ -23,7 +20,6 @@ class CalculatorButton extends StatefulWidget {
   final CalculatorButtonConfig config;
   final VoidCallback onPressed;
   final bool isActiveOperator;
-  final bool isPill;
 
   /// Shortest button dimension supplied by the parent keypad for proportional sizing.
   final double minSide;
@@ -37,82 +33,108 @@ class CalculatorButton extends StatefulWidget {
 class _CalculatorButtonState extends State<CalculatorButton> {
   bool _isPressed = false;
 
-  Color get _backgroundColor {
-    if (widget.isActiveOperator) {
+  Color _backgroundColor(CalculatorPalette palette) {
+    if (widget.isActiveOperator || widget.config.isToggled) {
       return _isPressed
-          ? CalculatorTheme.operatorButtonPressed
-          : CalculatorTheme.operatorButtonActive;
+          ? palette.equalsButtonPressed
+          : palette.accent;
     }
 
     switch (widget.config.type) {
       case CalculatorButtonType.number:
         return _isPressed
-            ? CalculatorTheme.numberButtonPressed
-            : CalculatorTheme.numberButton;
+            ? palette.numberButtonPressed
+            : palette.numberButton;
       case CalculatorButtonType.utility:
         return _isPressed
-            ? CalculatorTheme.utilityButtonPressed
-            : CalculatorTheme.utilityButton;
+            ? palette.utilityButtonPressed
+            : palette.utilityButton;
       case CalculatorButtonType.operator:
+        return _isPressed
+            ? palette.operatorButtonPressed
+            : palette.operatorButton;
       case CalculatorButtonType.equals:
         return _isPressed
-            ? CalculatorTheme.operatorButtonPressed
-            : CalculatorTheme.operatorButton;
+            ? palette.equalsButtonPressed
+            : palette.equalsButton;
       case CalculatorButtonType.scientific:
         return _isPressed
-            ? CalculatorTheme.scientificButtonPressed
-            : CalculatorTheme.scientificButton;
+            ? palette.scientificButtonPressed
+            : palette.scientificButton;
+      case CalculatorButtonType.memory:
+        return _isPressed
+            ? palette.memoryButtonPressed
+            : palette.memoryButton;
       case CalculatorButtonType.modeToggle:
         return _isPressed
-            ? CalculatorTheme.scientificButtonPressed
-            : CalculatorTheme.modeToggleActive;
+            ? palette.operatorButtonPressed
+            : palette.accentSoft;
     }
   }
 
-  Color get _foregroundColor {
-    if (widget.isActiveOperator) {
-      return CalculatorTheme.onOperatorButtonActive;
+  Color _foregroundColor(CalculatorPalette palette) {
+    if (widget.isActiveOperator || widget.config.isToggled) {
+      return palette.onAccent;
     }
 
     switch (widget.config.type) {
       case CalculatorButtonType.number:
-        return CalculatorTheme.onNumberButton;
+        return palette.onNumberButton;
       case CalculatorButtonType.utility:
-        return CalculatorTheme.onUtilityButton;
+        return palette.onUtilityButton;
       case CalculatorButtonType.operator:
+        return palette.onOperatorButton;
       case CalculatorButtonType.equals:
-        return CalculatorTheme.onOperatorButton;
+        return palette.onEqualsButton;
       case CalculatorButtonType.scientific:
-        return CalculatorTheme.onScientificButton;
+        return palette.onScientificButton;
+      case CalculatorButtonType.memory:
+        return palette.onMemoryButton;
       case CalculatorButtonType.modeToggle:
-        return CalculatorTheme.onModeToggleActive;
+        return palette.accent;
     }
+  }
+
+  BorderSide _borderSide(CalculatorPalette palette) {
+    if (widget.config.type == CalculatorButtonType.equals ||
+        widget.isActiveOperator ||
+        widget.config.isToggled) {
+      return BorderSide.none;
+    }
+    if (palette.isAmoled) {
+      return BorderSide(
+        color: palette.surfaceBorder.withValues(alpha: 0.75),
+        width: 0.8,
+      );
+    }
+    if (!palette.isDark &&
+        widget.config.type == CalculatorButtonType.number) {
+      return BorderSide(
+        color: palette.surfaceBorder.withValues(alpha: 0.9),
+        width: 0.9,
+      );
+    }
+    return BorderSide.none;
   }
 
   FontWeight get _fontWeight {
     switch (widget.config.type) {
       case CalculatorButtonType.operator:
       case CalculatorButtonType.equals:
-      case CalculatorButtonType.utility:
       case CalculatorButtonType.modeToggle:
+        return FontWeight.w600;
+      case CalculatorButtonType.utility:
+      case CalculatorButtonType.memory:
         return FontWeight.w500;
       case CalculatorButtonType.number:
       case CalculatorButtonType.scientific:
-        return FontWeight.w400;
+        return FontWeight.w500;
     }
   }
 
-  void _handleTapDown(TapDownDetails _) {
-    setState(() => _isPressed = true);
-  }
-
-  void _handleTapUp(TapUpDetails _) {
-    setState(() => _isPressed = false);
-  }
-
-  void _handleTapCancel() {
-    setState(() => _isPressed = false);
-  }
+  void _handleTapDown(TapDownDetails _) => setState(() => _isPressed = true);
+  void _handleTapUp(TapUpDetails _) => setState(() => _isPressed = false);
+  void _handleTapCancel() => setState(() => _isPressed = false);
 
   void _handleTap() {
     HapticFeedback.lightImpact();
@@ -121,9 +143,10 @@ class _CalculatorButtonState extends State<CalculatorButton> {
 
   @override
   Widget build(BuildContext context) {
-    final shape = widget.isPill ? const StadiumBorder() : const CircleBorder();
+    final palette = CalculatorTheme.paletteOf(context);
     final minSide = widget.minSide.clamp(24.0, 200.0);
     final effectiveFontSize = widget.fontSize ?? _defaultFontSize(minSide);
+    final squircleRadius = (minSide * 0.42).clamp(12.0, 32.0);
 
     return Semantics(
       button: true,
@@ -135,36 +158,60 @@ class _CalculatorButtonState extends State<CalculatorButton> {
         onTapCancel: _handleTapCancel,
         onTap: _handleTap,
         child: AnimatedScale(
-          scale: _isPressed ? 0.94 : 1.0,
+          scale: _isPressed ? 0.92 : 1.0,
           duration: CalculatorTheme.buttonPressDuration,
-          curve: Curves.easeOut,
+          curve: Curves.easeOutCubic,
           child: AnimatedContainer(
             duration: CalculatorTheme.buttonPressDuration,
-            curve: Curves.easeOut,
+            curve: Curves.easeOutCubic,
             decoration: ShapeDecoration(
-              color: _backgroundColor,
-              shape: shape,
+              color: _backgroundColor(palette),
+              shape: ContinuousRectangleBorder(
+                borderRadius: BorderRadius.circular(squircleRadius * 1.4),
+                side: _borderSide(palette),
+              ),
+              shadows: widget.config.type == CalculatorButtonType.equals
+                  ? [
+                      BoxShadow(
+                        color: palette.accent.withValues(
+                          alpha: palette.isDark ? 0.28 : 0.22,
+                        ),
+                        blurRadius: 12,
+                        offset: const Offset(0, 4),
+                      ),
+                    ]
+                  : (!palette.isDark &&
+                          widget.config.type == CalculatorButtonType.number)
+                      ? [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.04),
+                            blurRadius: 6,
+                            offset: const Offset(0, 2),
+                          ),
+                        ]
+                      : null,
             ),
             alignment: widget.alignLabelStart
                 ? Alignment.centerLeft
                 : Alignment.center,
             padding: widget.alignLabelStart
-                ? EdgeInsets.only(left: minSide * 0.42, right: 8)
-                : EdgeInsets.symmetric(horizontal: minSide * 0.14),
+                ? EdgeInsets.only(left: minSide * 0.42, right: 10)
+                : EdgeInsets.symmetric(horizontal: minSide * 0.12),
             child: FittedBox(
               fit: BoxFit.scaleDown,
               child: Text(
                 widget.config.label,
                 maxLines: 1,
                 style: TextStyle(
-                  color: _foregroundColor,
+                  color: _foregroundColor(palette),
                   fontSize: effectiveFontSize,
                   fontWeight: _fontWeight,
                   height: 1.0,
                   letterSpacing:
-                      widget.config.type == CalculatorButtonType.modeToggle
-                      ? 0.6
-                      : 0.0,
+                      widget.config.type == CalculatorButtonType.modeToggle ||
+                              widget.config.type == CalculatorButtonType.memory
+                          ? 0.4
+                          : 0.0,
                 ),
               ),
             ),
@@ -178,17 +225,19 @@ class _CalculatorButtonState extends State<CalculatorButton> {
     switch (widget.config.type) {
       case CalculatorButtonType.operator:
       case CalculatorButtonType.equals:
-        return (minSide * 0.48).clamp(18.0, 42.0);
+        return (minSide * 0.44).clamp(18.0, 36.0);
       case CalculatorButtonType.utility:
-        return (minSide * 0.36).clamp(14.0, 32.0);
+        return (minSide * 0.34).clamp(14.0, 26.0);
       case CalculatorButtonType.scientific:
-        return widget.config.label.length > 1
-            ? (minSide * 0.34).clamp(13.0, 22.0)
-            : (minSide * 0.40).clamp(15.0, 26.0);
+        return widget.config.label.length > 2
+            ? (minSide * 0.28).clamp(11.0, 18.0)
+            : (minSide * 0.34).clamp(13.0, 22.0);
+      case CalculatorButtonType.memory:
+        return (minSide * 0.30).clamp(11.0, 16.0);
       case CalculatorButtonType.modeToggle:
-        return (minSide * 0.30).clamp(11.0, 17.0);
+        return (minSide * 0.28).clamp(10.5, 15.0);
       case CalculatorButtonType.number:
-        return (minSide * 0.42).clamp(18.0, 38.0);
+        return (minSide * 0.38).clamp(18.0, 32.0);
     }
   }
 }

@@ -5,19 +5,47 @@ import 'package:math_expressions/math_expressions.dart';
 
 import '../models/calculator_button_config.dart';
 
+/// Custom evaluator that enforces safe integer bounds on postfix factorials.
+class _SafeRealEvaluator extends RealEvaluator {
+  _SafeRealEvaluator(super.context);
+
+  @override
+  void visitFactorial(Factorial func) {
+    final (val,) = pop1();
+    if (val.isNaN || val.isInfinite || val < 0 || val > 170) {
+      throw ArgumentError.value(val, 'Factorial', 'Out of range');
+    }
+    if ((val - val.round()).abs() > 1e-10) {
+      throw ArgumentError.value(val, 'Factorial', 'Integer required');
+    }
+    final n = val.round();
+    var product = 1.0;
+    for (var i = 2; i <= n; i++) {
+      product *= i;
+    }
+    push1(product);
+  }
+}
+
 /// Pure calculation and input-state engine powered by `math_expressions`.
 ///
-/// Tracks the live expression, angle mode (degrees/radians), evaluation errors,
-/// and enforces input invariants (no double decimals, no invalid consecutive
-/// operators, balanced parentheses, and graceful error reporting).
+/// Supports order of operations (BODMAS/PEMDAS), scientific and inverse trig
+/// functions in `DEG`/`RAD`, factorial (`n!`), memory registers (`MC`/`MR`/
+/// `M+`/`M-`), history callbacks, and graceful error handling.
 class CalculatorEngine extends ChangeNotifier {
-  CalculatorEngine() {
+  CalculatorEngine({this.onCalculationCompleted}) {
     _configureParser();
   }
+
+  /// Called whenever `=` completes a valid calculation so history can persist.
+  final void Function(String expression, String result)? onCalculationCompleted;
 
   static const String errorText = 'Error';
   static const List<String> _binaryOperators = ['+', '−', '×', '÷', '^'];
   static const List<String> _functionTokens = [
+    'sin⁻¹(',
+    'cos⁻¹(',
+    'tan⁻¹(',
     'sin(',
     'cos(',
     'tan(',
@@ -31,13 +59,13 @@ class CalculatorEngine extends ChangeNotifier {
   /// Current raw expression string using display symbols (e.g. `12+sin(30)×2`).
   String _expression = '';
 
-  /// Last submitted expression displayed in the muted history line after `=`.
+  /// Last submitted expression displayed in the muted top line after `=`.
   String _historyExpression = '';
 
-  /// Primary text shown in the large display line.
+  /// Primary text shown in the large auto-fitting display line.
   String _displayValue = '0';
 
-  /// Live running preview shown above the expression while typing (e.g. `112`).
+  /// Live running preview result computed while typing.
   String _livePreview = '';
 
   /// True after `=` succeeded until the user inputs the next token.
@@ -46,31 +74,53 @@ class CalculatorEngine extends ChangeNotifier {
   /// True when the display currently shows `Error`.
   bool _hasError = false;
 
-  /// Angle unit for `sin`, `cos`, and `tan`.
+  /// Angle unit for trig and inverse trig functions.
   bool _isDegrees = true;
 
-  /// Current smaller muted text above the main display line.
-  ///
-  /// While typing, shows the running live preview (e.g. `112` above `56 + 56`).
-  /// After `=` (or error), shows the completed expression (e.g. `56 + 56 =`).
+  /// Inverse trig toggle (`sin⁻¹`, `cos⁻¹`, `tan⁻¹`).
+  bool _isInverse = false;
+
+  /// Memory register value and presence flag.
+  double _memory = 0.0;
+  bool _hasMemory = false;
+
+  /// Full scrollable expression shown on the upper line of the display.
   String get expressionText {
     if (_justEvaluated || _hasError) {
       return _historyExpression;
     }
-    return _livePreview;
+    return _formatExpressionForDisplay(_expression);
   }
+
+  /// Large auto-fitting bottom display value (live preview while typing, or
+  /// bold final result after `=`).
+  String get displayValue => _displayValue;
+
+  /// Non-empty when a running live preview is currently being displayed.
+  String get livePreview => _livePreview;
+
+  /// True when the large display is showing a live preview (not plain input
+  /// or finalized result).
+  bool get isShowingPreview =>
+      !_justEvaluated && !_hasError && _livePreview.isNotEmpty;
 
   /// True right after `=` succeeds so the final answer can be emphasized.
   bool get justEvaluated => _justEvaluated;
 
-  /// Current large display result or active input.
-  String get displayValue => _displayValue;
-
   /// Whether trig functions interpret angles in degrees (`true`) or radians.
   bool get isDegrees => _isDegrees;
 
+  /// Whether inverse trig functions (`sin⁻¹`, `cos⁻¹`, `tan⁻¹`) are active.
+  bool get isInverse => _isInverse;
+
   /// Whether the engine is currently displaying an error state.
   bool get hasError => _hasError;
+
+  /// Whether a value is currently stored in memory (controls `M` badge).
+  bool get hasMemory => _hasMemory;
+
+  /// Formatted memory value for tooltips or accessibility.
+  String get memoryValueDisplay => _formatNumber(_memory);
 
   /// Shows `AC` when empty/reset/just evaluated, or `C` while editing input.
   String get clearLabel =>
@@ -111,6 +161,30 @@ class CalculatorEngine extends ChangeNotifier {
         if (cosVal.abs() < 1e-12) return double.nan;
         return snapNearZero(math.tan(rad));
       })
+      ..addFunction('asin_d', (args) {
+        final v = args[0];
+        if (v < -1.0 || v > 1.0) return double.nan;
+        return snapNearZero(math.asin(v) * 180.0 / math.pi);
+      })
+      ..addFunction('acos_d', (args) {
+        final v = args[0];
+        if (v < -1.0 || v > 1.0) return double.nan;
+        return snapNearZero(math.acos(v) * 180.0 / math.pi);
+      })
+      ..addFunction('atan_d', (args) {
+        return snapNearZero(math.atan(args[0]) * 180.0 / math.pi);
+      })
+      ..addFunction('asin_r', (args) {
+        final v = args[0];
+        if (v < -1.0 || v > 1.0) return double.nan;
+        return snapNearZero(math.asin(v));
+      })
+      ..addFunction('acos_r', (args) {
+        final v = args[0];
+        if (v < -1.0 || v > 1.0) return double.nan;
+        return snapNearZero(math.acos(v));
+      })
+      ..addFunction('atan_r', (args) => snapNearZero(math.atan(args[0])))
       ..addFunction('logTen', (args) {
         final value = args[0];
         if (value <= 0) return double.nan;
@@ -155,24 +229,73 @@ class CalculatorEngine extends ChangeNotifier {
         inputFunction('cos(');
       case CalculatorAction.tan:
         inputFunction('tan(');
+      case CalculatorAction.asin:
+        inputFunction('sin⁻¹(');
+      case CalculatorAction.acos:
+        inputFunction('cos⁻¹(');
+      case CalculatorAction.atan:
+        inputFunction('tan⁻¹(');
       case CalculatorAction.ln:
         inputFunction('ln(');
       case CalculatorAction.log:
         inputFunction('log(');
+      case CalculatorAction.factorial:
+        inputFactorial();
       case CalculatorAction.pi:
         inputConstant('π');
       case CalculatorAction.e:
         inputConstant('e');
       case CalculatorAction.toggleAngleMode:
         toggleAngleMode();
+      case CalculatorAction.toggleInverse:
+        toggleInverse();
+      case CalculatorAction.memoryClear:
+        memoryClear();
+      case CalculatorAction.memoryRecall:
+        memoryRecall();
+      case CalculatorAction.memoryAdd:
+        memoryAdd();
+      case CalculatorAction.memorySubtract:
+        memorySubtract();
     }
+  }
+
+  /// Inserts a value (e.g., from calculation history) into the expression.
+  void insertValue(String rawValue) {
+    final sanitized = rawValue.trim().replaceAll('-', '−').replaceAll(',', '');
+    if (sanitized.isEmpty || sanitized == errorText) return;
+
+    if (_justEvaluated || _hasError) {
+      _expression = '';
+      _historyExpression = '';
+      _livePreview = '';
+      _justEvaluated = false;
+      _hasError = false;
+    }
+
+    final token =
+        sanitized.startsWith('−') &&
+            _expression.isNotEmpty &&
+            !_expression.endsWith('(')
+        ? '($sanitized)'
+        : sanitized;
+
+    if (_expression.isEmpty) {
+      _expression = sanitized;
+    } else if (_endsWithValue()) {
+      _expression += '×$token';
+    } else {
+      _expression += token;
+    }
+
+    _updateLiveDisplay();
+    notifyListeners();
   }
 
   void inputDigit(String digit) {
     if (digit.isEmpty) return;
     _resetIfFinished();
 
-    // Prevent leading redundant zeros like `00` or `5+00`.
     final currentNum = _trailingNumberRange();
     if (currentNum != null) {
       final token = _expression.substring(currentNum.start, currentNum.end);
@@ -188,7 +311,6 @@ class CalculatorEngine extends ChangeNotifier {
       }
     }
 
-    // If preceded by postfix value (`π`, `e`, `)`, `²`, `³`), start implicit multiply.
     if (_endsWithConstantOrPostfix()) {
       _expression += '×$digit';
     } else {
@@ -205,7 +327,6 @@ class CalculatorEngine extends ChangeNotifier {
     final currentNum = _trailingNumberRange();
     if (currentNum != null) {
       final token = _expression.substring(currentNum.start, currentNum.end);
-      // Prevent multiple decimal points inside the same numeric literal.
       if (token.contains('.')) {
         return;
       }
@@ -231,16 +352,15 @@ class CalculatorEngine extends ChangeNotifier {
     if (_justEvaluated) {
       _justEvaluated = false;
       _historyExpression = '';
-      // Continue from the evaluated result stored in `_expression`.
     }
 
     if (_expression.isEmpty) {
       if (op == '−') {
         _expression = '−';
         _displayValue = '−';
+        _livePreview = '';
         notifyListeners();
       } else {
-        // Seed with `0` so tapping `5` isn't required before `+`.
         _expression = '0$op';
         _updateLiveDisplay();
         notifyListeners();
@@ -250,7 +370,6 @@ class CalculatorEngine extends ChangeNotifier {
 
     final lastChar = _expression[_expression.length - 1];
 
-    // If only a leading unary minus is present, ignore non-minus operators.
     if (_expression == '−') {
       if (op == '−') return;
       _expression = '0$op';
@@ -259,20 +378,17 @@ class CalculatorEngine extends ChangeNotifier {
       return;
     }
 
-    // After `(`, only allow unary minus.
     if (lastChar == '(') {
       if (op == '−') {
         _expression += '−';
         _displayValue = '−';
+        _livePreview = '';
         notifyListeners();
       }
       return;
     }
 
-    // Replace consecutive binary operators instead of stacking invalid ones.
     if (_binaryOperators.contains(lastChar)) {
-      // Allow negative exponent or negative factor after ×/÷/^ when pressing −
-      // Wait: to keep consecutive-operator replacement predictable, replace directly.
       _expression = _expression.substring(0, _expression.length - 1) + op;
     } else if (lastChar == '.') {
       _expression = '${_expression}0$op';
@@ -318,8 +434,7 @@ class CalculatorEngine extends ChangeNotifier {
   }
 
   void inputCloseParen() {
-    if (_hasError || _expression.isEmpty) return;
-    if (_justEvaluated) return;
+    if (_hasError || _expression.isEmpty || _justEvaluated) return;
 
     final openCount = '('.allMatches(_expression).length;
     final closeCount = ')'.allMatches(_expression).length;
@@ -352,6 +467,22 @@ class CalculatorEngine extends ChangeNotifier {
     notifyListeners();
   }
 
+  void inputFactorial() {
+    if (_hasError || _expression.isEmpty) return;
+    if (_justEvaluated) {
+      _justEvaluated = false;
+      _historyExpression = '';
+    }
+    if (!_endsWithValue()) return;
+    final lastChar = _expression[_expression.length - 1];
+    if (lastChar == '.') {
+      _expression = _expression.substring(0, _expression.length - 1);
+    }
+    _expression += '!';
+    _updateLiveDisplay();
+    notifyListeners();
+  }
+
   void toggleSign() {
     if (_hasError) {
       clear();
@@ -365,6 +496,7 @@ class CalculatorEngine extends ChangeNotifier {
     if (_expression.isEmpty) {
       _expression = '−';
       _displayValue = '−';
+      _livePreview = '';
       notifyListeners();
       return;
     }
@@ -372,13 +504,13 @@ class CalculatorEngine extends ChangeNotifier {
     if (_expression == '−') {
       _expression = '';
       _displayValue = '0';
+      _livePreview = '';
       notifyListeners();
       return;
     }
 
     final range = _trailingNumberRange();
     if (range != null) {
-      // Check whether the number already has a unary leading minus.
       final hasUnaryMinus =
           range.start > 0 &&
           _expression[range.start - 1] == '−' &&
@@ -392,7 +524,8 @@ class CalculatorEngine extends ChangeNotifier {
             _expression.substring(range.start);
       } else {
         final needsParens =
-            range.start > 0 && _binaryOperators.contains(_expression[range.start - 1]);
+            range.start > 0 &&
+            _binaryOperators.contains(_expression[range.start - 1]);
         final numberPart = _expression.substring(range.start, range.end);
         final replacement = needsParens ? '(−$numberPart)' : '−$numberPart';
         _expression =
@@ -405,7 +538,6 @@ class CalculatorEngine extends ChangeNotifier {
       return;
     }
 
-    // Check if the expression ends with a wrapped negative number `(-123)`.
     final wrappedMatch = RegExp(r'\(−(\d+(?:\.\d*)?)\)$').firstMatch(_expression);
     if (wrappedMatch != null) {
       _expression =
@@ -415,7 +547,6 @@ class CalculatorEngine extends ChangeNotifier {
       return;
     }
 
-    // Otherwise negate the entire current expression when possible.
     if (_endsWithValue()) {
       final result = _tryEvaluate(_expression);
       if (result != null) {
@@ -469,7 +600,6 @@ class CalculatorEngine extends ChangeNotifier {
     }
     if (_expression.isEmpty) return;
 
-    // Delete full function call token (e.g., `sin(`, `cos(`, `log(`, `ln(`, `√(`).
     for (final fn in _functionTokens) {
       if (_expression.endsWith(fn)) {
         _expression = _expression.substring(0, _expression.length - fn.length);
@@ -502,10 +632,49 @@ class CalculatorEngine extends ChangeNotifier {
     notifyListeners();
   }
 
+  void toggleInverse() {
+    _isInverse = !_isInverse;
+    notifyListeners();
+  }
+
+  void memoryClear() {
+    _memory = 0.0;
+    _hasMemory = false;
+    notifyListeners();
+  }
+
+  void memoryRecall() {
+    if (!_hasMemory) return;
+    final rawMem = _formatRawNumber(_memory);
+    insertValue(rawMem);
+  }
+
+  void memoryAdd() {
+    final value = _currentEvaluableValue();
+    if (value == null) return;
+    _memory += value;
+    _hasMemory = true;
+    notifyListeners();
+  }
+
+  void memorySubtract() {
+    final value = _currentEvaluableValue();
+    if (value == null) return;
+    _memory -= value;
+    _hasMemory = true;
+    notifyListeners();
+  }
+
+  double? _currentEvaluableValue() {
+    if (_hasError) return null;
+    if (_expression.isEmpty) return 0.0;
+    final stripped = _expression.replaceFirst(RegExp(r'[+−×÷^]+$'), '');
+    if (stripped.isEmpty) return null;
+    return _tryEvaluate(_autoCloseParentheses(stripped));
+  }
+
   void evaluate() {
-    if (_hasError) return;
-    if (_expression.isEmpty) return;
-    if (_justEvaluated) return;
+    if (_hasError || _expression.isEmpty || _justEvaluated) return;
 
     final shownExpr = _formatExpressionForDisplay(_expression);
     final closedExpr = _autoCloseParentheses(_expression);
@@ -513,6 +682,7 @@ class CalculatorEngine extends ChangeNotifier {
     final result = _tryEvaluate(closedExpr);
     if (result == null || result.isNaN || result.isInfinite) {
       _historyExpression = '$shownExpr =';
+      _livePreview = '';
       _displayValue = errorText;
       _expression = '';
       _hasError = true;
@@ -528,6 +698,7 @@ class CalculatorEngine extends ChangeNotifier {
     _expression = _formatRawNumber(result);
     _justEvaluated = true;
     _hasError = false;
+    onCalculationCompleted?.call(shownExpr, formatted);
     notifyListeners();
   }
 
@@ -548,22 +719,26 @@ class CalculatorEngine extends ChangeNotifier {
       return;
     }
 
-    // Keep the full expression on the main bottom line while typing.
-    _displayValue = _formatExpressionForDisplay(_expression);
-
-    // Show a running live preview above when the expression has something to
-    // evaluate (avoid duplicating a standalone numeric literal above itself).
     final strippedExpr = _expression.replaceFirst(RegExp(r'[+−×÷^]+$'), '');
     if (strippedExpr.isEmpty || _isPlainNumber(strippedExpr)) {
       _livePreview = '';
+      _displayValue = _formatExpressionForDisplay(_expression);
       return;
     }
 
     final liveResult = _tryEvaluate(_autoCloseParentheses(strippedExpr));
     if (liveResult != null && !liveResult.isNaN && !liveResult.isInfinite) {
-      _livePreview = _formatNumber(liveResult);
+      final formatted = _formatNumber(liveResult);
+      _livePreview = formatted;
+      _displayValue = formatted;
     } else {
       _livePreview = '';
+      final trailing = _trailingNumberRange();
+      if (trailing != null) {
+        _displayValue = _expression.substring(trailing.start, trailing.end);
+      } else {
+        _displayValue = _formatExpressionForDisplay(_expression);
+      }
     }
   }
 
@@ -574,7 +749,6 @@ class CalculatorEngine extends ChangeNotifier {
   double? _tryEvaluate(String rawExpr) {
     if (rawExpr.trim().isEmpty) return null;
 
-    // Reject trailing binary operators or empty parentheses `()`.
     final trimmed = rawExpr.trim();
     if (_binaryOperators.contains(trimmed[trimmed.length - 1]) ||
         trimmed.endsWith('(') ||
@@ -585,7 +759,7 @@ class CalculatorEngine extends ChangeNotifier {
     try {
       final prepared = _preprocessExpression(trimmed);
       final parsed = _parser.parse(prepared);
-      final evaluator = RealEvaluator(ContextModel());
+      final evaluator = _SafeRealEvaluator(ContextModel());
       final evaluated = evaluator.evaluate(parsed);
       final doubleValue = evaluated.toDouble();
       if (doubleValue.isNaN || doubleValue.isInfinite) {
@@ -624,10 +798,13 @@ class CalculatorEngine extends ChangeNotifier {
       (m) => '(${m.group(1)}*10^(${m.group(2)}))',
     );
 
-    // Map calculator functions to angle-aware / base-10 functions.
-    // Note: avoid digits inside function names (e.g. `logTen`, not `log10`) so
-    // the implicit-multiplication rule for `<digit>(` never splits the name.
+    // Map calculator functions (including inverse trig) to angle-aware names.
+    // Avoid digits inside identifiers (e.g. `logTen`, not `log10`) so implicit
+    // multiplication never splits a function name.
     final trigSuffix = _isDegrees ? '_d' : '_r';
+    s = s.replaceAll('sin⁻¹(', 'asin$trigSuffix(');
+    s = s.replaceAll('cos⁻¹(', 'acos$trigSuffix(');
+    s = s.replaceAll('tan⁻¹(', 'atan$trigSuffix(');
     s = s.replaceAll('sin(', 'sin$trigSuffix(');
     s = s.replaceAll('cos(', 'cos$trigSuffix(');
     s = s.replaceAll('tan(', 'tan$trigSuffix(');
@@ -637,22 +814,25 @@ class CalculatorEngine extends ChangeNotifier {
     // Replace `π` with `pi`.
     s = s.replaceAll('π', 'pi');
 
-    // Insert explicit `*` for common implicit multiplications that the parser
-    // might treat awkwardly around identifiers or minus signs.
+    const fnPattern = r'pi|e|asin|acos|atan|sin|cos|tan|ln|logTen|sqrt|\(';
     s = s.replaceAllMapped(
-      RegExp(r'(\d)(pi|e|sin|cos|tan|ln|logTen|sqrt|\()'),
+      RegExp('(\\d)($fnPattern)'),
       (m) => '${m.group(1)}*${m.group(2)}',
     );
     s = s.replaceAllMapped(
-      RegExp(r'(\))(pi|e|sin|cos|tan|ln|logTen|sqrt|\d|\()'),
+      RegExp('(\\))($fnPattern|\\d)'),
       (m) => '${m.group(1)}*${m.group(2)}',
     );
     s = s.replaceAllMapped(
-      RegExp(r'(pi)(pi|e|sin|cos|tan|ln|logTen|sqrt|\d|\()'),
+      RegExp('(!)($fnPattern|\\d)'),
       (m) => '${m.group(1)}*${m.group(2)}',
     );
     s = s.replaceAllMapped(
-      RegExp(r'(?<![a-zA-Z0-9_])e(pi|e|sin|cos|tan|ln|logTen|sqrt|\d|\()'),
+      RegExp('(pi)($fnPattern|\\d)'),
+      (m) => '${m.group(1)}*${m.group(2)}',
+    );
+    s = s.replaceAllMapped(
+      RegExp('(?<![a-zA-Z0-9_])e($fnPattern|\\d)'),
       (m) => 'e*${m.group(1)}',
     );
 
@@ -675,15 +855,16 @@ class CalculatorEngine extends ChangeNotifier {
 
   String _formatExpressionForDisplay(String expr) {
     if (expr.isEmpty) return '';
-    // Add thin spacing around binary operators while keeping unary minus and
-    // scientific notation exponents (e.g. `1.5e−7`) attached.
     return expr.replaceAllMapped(RegExp(r'([+−×÷])'), (m) {
       final start = m.start;
       final op = m.group(1)!;
       if (op == '−') {
         if (start == 0) return op;
         final prev = expr[start - 1];
-        if (prev == '(' || prev == 'e' || prev == '^' || _binaryOperators.contains(prev)) {
+        if (prev == '(' ||
+            prev == 'e' ||
+            prev == '^' ||
+            _binaryOperators.contains(prev)) {
           return op;
         }
       }
@@ -696,14 +877,12 @@ class CalculatorEngine extends ChangeNotifier {
     final normalized = value.abs() < 1e-12 ? 0.0 : value;
     final absVal = normalized.abs();
 
-    // Use scientific notation for very large or very small magnitudes.
     if (absVal != 0 && (absVal >= 1e12 || absVal < 1e-7)) {
       var exp = normalized.toStringAsExponential(6);
       exp = exp.replaceAll(RegExp(r'\.?0+e'), 'e');
       return exp.replaceAll('-', '−');
     }
 
-    // Limit precision to avoid binary floating-point artifacts like `0.30000000000000004`.
     var text = normalized.toStringAsPrecision(10);
     if (text.contains('e')) {
       text = text.replaceAll(RegExp(r'\.?0+e'), 'e');
@@ -731,13 +910,13 @@ class CalculatorEngine extends ChangeNotifier {
   bool _endsWithValue() {
     if (_expression.isEmpty) return false;
     final last = _expression[_expression.length - 1];
-    return RegExp(r'[0-9.)πe²³]').hasMatch(last);
+    return RegExp(r'[0-9.)πe²³!]').hasMatch(last);
   }
 
   bool _endsWithConstantOrPostfix() {
     if (_expression.isEmpty) return false;
     final last = _expression[_expression.length - 1];
-    return RegExp(r'[)πe²³]').hasMatch(last);
+    return RegExp(r'[)πe²³!]').hasMatch(last);
   }
 
   _TextRange? _trailingNumberRange() {

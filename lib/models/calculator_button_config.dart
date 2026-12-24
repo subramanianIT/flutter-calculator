@@ -1,3 +1,17 @@
+import 'package:material_ui/material_ui.dart';
+
+/// Top-level portrait modes accessible from the segmented switcher.
+enum CalculatorToolMode {
+  calculator('Calculator', Icons.calculate_rounded),
+  gst('GST', Icons.receipt_long_rounded),
+  converter('Units', Icons.swap_horiz_rounded);
+
+  const CalculatorToolMode(this.label, this.icon);
+
+  final String label;
+  final IconData icon;
+}
+
 /// Visual category for calculator keypad buttons.
 enum CalculatorButtonType {
   number,
@@ -5,6 +19,7 @@ enum CalculatorButtonType {
   operator,
   equals,
   scientific,
+  memory,
   modeToggle,
 }
 
@@ -27,11 +42,20 @@ enum CalculatorAction {
   sin,
   cos,
   tan,
+  asin,
+  acos,
+  atan,
   ln,
   log,
+  factorial,
   pi,
   e,
   toggleAngleMode,
+  toggleInverse,
+  memoryClear,
+  memoryRecall,
+  memoryAdd,
+  memorySubtract,
 }
 
 /// Configuration for a single calculator button cell.
@@ -43,6 +67,7 @@ class CalculatorButtonConfig {
     this.value,
     this.flex = 1,
     this.semanticLabel,
+    this.isToggled = false,
   });
 
   final String label;
@@ -57,11 +82,42 @@ class CalculatorButtonConfig {
 
   /// Optional accessibility label for symbols.
   final String? semanticLabel;
+
+  /// Whether a toggle key (e.g., `INV`) is currently active.
+  final bool isToggled;
 }
 
 /// Predefined keypad layouts for portrait and landscape orientations.
 class CalculatorLayouts {
   CalculatorLayouts._();
+
+  /// Memory action row (`MC`, `MR`, `M+`, `M-`).
+  static const List<CalculatorButtonConfig> memoryRow = [
+    CalculatorButtonConfig(
+      label: 'MC',
+      type: CalculatorButtonType.memory,
+      action: CalculatorAction.memoryClear,
+      semanticLabel: 'Memory clear',
+    ),
+    CalculatorButtonConfig(
+      label: 'MR',
+      type: CalculatorButtonType.memory,
+      action: CalculatorAction.memoryRecall,
+      semanticLabel: 'Memory recall',
+    ),
+    CalculatorButtonConfig(
+      label: 'M+',
+      type: CalculatorButtonType.memory,
+      action: CalculatorAction.memoryAdd,
+      semanticLabel: 'Memory add',
+    ),
+    CalculatorButtonConfig(
+      label: 'M-',
+      type: CalculatorButtonType.memory,
+      action: CalculatorAction.memorySubtract,
+      semanticLabel: 'Memory subtract',
+    ),
+  ];
 
   /// Standard 4×5 keypad rows shared by portrait mode and the right side of landscape.
   static List<List<CalculatorButtonConfig>> standardRows({
@@ -198,11 +254,29 @@ class CalculatorLayouts {
     ],
   ];
 
-  /// 3×5 scientific function panel displayed on the left side in landscape mode.
+  /// 4×5 scientific and memory panel displayed on the left side in landscape mode.
   static List<List<CalculatorButtonConfig>> scientificRows({
     required bool isDegrees,
+    required bool isInverse,
   }) => [
     [
+      CalculatorButtonConfig(
+        label: isDegrees ? 'DEG' : 'RAD',
+        type: CalculatorButtonType.modeToggle,
+        action: CalculatorAction.toggleAngleMode,
+        semanticLabel: isDegrees
+            ? 'Degrees mode, tap to switch to radians'
+            : 'Radians mode, tap to switch to degrees',
+      ),
+      CalculatorButtonConfig(
+        label: 'INV',
+        type: CalculatorButtonType.modeToggle,
+        action: CalculatorAction.toggleInverse,
+        isToggled: isInverse,
+        semanticLabel: isInverse
+            ? 'Inverse trigonometry enabled'
+            : 'Enable inverse trigonometry',
+      ),
       const CalculatorButtonConfig(
         label: '(',
         type: CalculatorButtonType.scientific,
@@ -215,33 +289,31 @@ class CalculatorLayouts {
         action: CalculatorAction.closeParen,
         semanticLabel: 'Close parenthesis',
       ),
-      CalculatorButtonConfig(
-        label: isDegrees ? 'DEG' : 'RAD',
-        type: CalculatorButtonType.modeToggle,
-        action: CalculatorAction.toggleAngleMode,
-        semanticLabel: isDegrees
-            ? 'Degrees mode, tap to switch to radians'
-            : 'Radians mode, tap to switch to degrees',
-      ),
     ],
-    const [
+    [
       CalculatorButtonConfig(
-        label: 'sin',
+        label: isInverse ? 'sin⁻¹' : 'sin',
         type: CalculatorButtonType.scientific,
-        action: CalculatorAction.sin,
-        semanticLabel: 'Sine',
+        action: isInverse ? CalculatorAction.asin : CalculatorAction.sin,
+        semanticLabel: isInverse ? 'Inverse sine' : 'Sine',
       ),
       CalculatorButtonConfig(
-        label: 'cos',
+        label: isInverse ? 'cos⁻¹' : 'cos',
         type: CalculatorButtonType.scientific,
-        action: CalculatorAction.cos,
-        semanticLabel: 'Cosine',
+        action: isInverse ? CalculatorAction.acos : CalculatorAction.cos,
+        semanticLabel: isInverse ? 'Inverse cosine' : 'Cosine',
       ),
       CalculatorButtonConfig(
-        label: 'tan',
+        label: isInverse ? 'tan⁻¹' : 'tan',
         type: CalculatorButtonType.scientific,
-        action: CalculatorAction.tan,
-        semanticLabel: 'Tangent',
+        action: isInverse ? CalculatorAction.atan : CalculatorAction.tan,
+        semanticLabel: isInverse ? 'Inverse tangent' : 'Tangent',
+      ),
+      const CalculatorButtonConfig(
+        label: '√',
+        type: CalculatorButtonType.scientific,
+        action: CalculatorAction.sqrt,
+        semanticLabel: 'Square root',
       ),
     ],
     const [
@@ -258,33 +330,25 @@ class CalculatorLayouts {
         semanticLabel: 'Base 10 logarithm',
       ),
       CalculatorButtonConfig(
-        label: '√',
-        type: CalculatorButtonType.scientific,
-        action: CalculatorAction.sqrt,
-        semanticLabel: 'Square root',
-      ),
-    ],
-    const [
-      CalculatorButtonConfig(
         label: 'x²',
         type: CalculatorButtonType.scientific,
         action: CalculatorAction.square,
         semanticLabel: 'Square',
       ),
       CalculatorButtonConfig(
-        label: 'x³',
-        type: CalculatorButtonType.scientific,
-        action: CalculatorAction.cube,
-        semanticLabel: 'Cube',
-      ),
-      CalculatorButtonConfig(
-        label: '^',
+        label: 'xʸ',
         type: CalculatorButtonType.scientific,
         action: CalculatorAction.power,
         semanticLabel: 'Power',
       ),
     ],
     const [
+      CalculatorButtonConfig(
+        label: 'n!',
+        type: CalculatorButtonType.scientific,
+        action: CalculatorAction.factorial,
+        semanticLabel: 'Factorial',
+      ),
       CalculatorButtonConfig(
         label: 'π',
         type: CalculatorButtonType.scientific,
@@ -304,12 +368,13 @@ class CalculatorLayouts {
         semanticLabel: 'Backspace',
       ),
     ],
+    memoryRow,
   ];
 
   /// 5×3 compact scientific rows shown above the standard keypad in portrait
   /// scientific mode.
   static List<List<CalculatorButtonConfig>> portraitScientificRows({
-    required bool isDegrees,
+    required bool isInverse,
   }) => [
     const [
       CalculatorButtonConfig(
@@ -343,33 +408,33 @@ class CalculatorLayouts {
         semanticLabel: 'Backspace',
       ),
     ],
-    const [
+    [
       CalculatorButtonConfig(
-        label: 'sin',
+        label: isInverse ? 'sin⁻¹' : 'sin',
         type: CalculatorButtonType.scientific,
-        action: CalculatorAction.sin,
-        semanticLabel: 'Sine',
+        action: isInverse ? CalculatorAction.asin : CalculatorAction.sin,
+        semanticLabel: isInverse ? 'Inverse sine' : 'Sine',
       ),
       CalculatorButtonConfig(
-        label: 'cos',
+        label: isInverse ? 'cos⁻¹' : 'cos',
         type: CalculatorButtonType.scientific,
-        action: CalculatorAction.cos,
-        semanticLabel: 'Cosine',
+        action: isInverse ? CalculatorAction.acos : CalculatorAction.cos,
+        semanticLabel: isInverse ? 'Inverse cosine' : 'Cosine',
       ),
       CalculatorButtonConfig(
-        label: 'tan',
+        label: isInverse ? 'tan⁻¹' : 'tan',
         type: CalculatorButtonType.scientific,
-        action: CalculatorAction.tan,
-        semanticLabel: 'Tangent',
+        action: isInverse ? CalculatorAction.atan : CalculatorAction.tan,
+        semanticLabel: isInverse ? 'Inverse tangent' : 'Tangent',
       ),
-      CalculatorButtonConfig(
+      const CalculatorButtonConfig(
         label: '√',
         type: CalculatorButtonType.scientific,
         action: CalculatorAction.sqrt,
         semanticLabel: 'Square root',
       ),
-      CalculatorButtonConfig(
-        label: '^',
+      const CalculatorButtonConfig(
+        label: 'xʸ',
         type: CalculatorButtonType.scientific,
         action: CalculatorAction.power,
         semanticLabel: 'Power',
@@ -395,18 +460,19 @@ class CalculatorLayouts {
         semanticLabel: 'Square',
       ),
       const CalculatorButtonConfig(
-        label: 'x³',
+        label: 'n!',
         type: CalculatorButtonType.scientific,
-        action: CalculatorAction.cube,
-        semanticLabel: 'Cube',
+        action: CalculatorAction.factorial,
+        semanticLabel: 'Factorial',
       ),
       CalculatorButtonConfig(
-        label: isDegrees ? 'DEG' : 'RAD',
+        label: 'INV',
         type: CalculatorButtonType.modeToggle,
-        action: CalculatorAction.toggleAngleMode,
-        semanticLabel: isDegrees
-            ? 'Degrees mode, tap to switch to radians'
-            : 'Radians mode, tap to switch to degrees',
+        action: CalculatorAction.toggleInverse,
+        isToggled: isInverse,
+        semanticLabel: isInverse
+            ? 'Inverse trigonometry enabled'
+            : 'Enable inverse trigonometry',
       ),
     ],
   ];
